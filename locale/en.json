@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "OpenAI Gateway",
+    "description": "OpenAI-compatible agent gateway backed by real DSH agent sessions: chat/completions and responses endpoints (streaming included), per-agent model routing across providers, persistent role sessions in SQLite, auto-managed workspaces, and streamed execution progress so long tasks never stall the client.",
+    "detail": "docs/DETAIL.md"
+  }
+}

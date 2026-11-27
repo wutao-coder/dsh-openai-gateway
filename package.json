@@ -1,0 +1,59 @@
+{
+  "name": "dsh-openai-gateway",
+  "description": "OpenAI-compatible agent gateway for DeepSeek Harness: chat/completions and responses endpoints backed by real DSH agent sessions, with per-agent model routing, persistent role sessions (SQLite), auto-managed workspaces and streamed execution progress. Rewritten from the community dsh-openai-api plugin",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/ui-status.js",
+    "lib/client.js",
+    "client/build.mjs",
+    "client/model.js",
+    "client/ui.js",
+    "client/entry.js",
+    "client/styles.css",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs/DETAIL.md",
+    "docs/DETAIL.zh.md",
+    "docs/preview.svg",
+    "docs/preview.zh.svg",
+    "icon.svg",
+    "README.md",
+    "README.zh.md"
+  ],
+  "scripts": {
+    "build:client": "node client/build.mjs",
+    "test": "node --test"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  },
+  "engines": {
+    "node": ">=20",
+    "dsh": ">=0.2.1"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "openai",
+    "chat-completions",
+    "responses-api",
+    "cordis"
+  ],
+  "license": "MIT"
+}
+

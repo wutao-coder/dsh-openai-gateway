@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "OpenAI 网关",
+    "description": "由真实 DSH Agent 会话支撑的 OpenAI 兼容网关：提供 chat/completions 与 responses 接口（含流式），支持按 Agent 预设跨 provider 的模型路由、SQLite 持久化角色会话、自动工作区管理，以及执行进度流式输出——长任务不再让客户端干等。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}
