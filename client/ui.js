@@ -72,7 +72,7 @@ export function createUi(React, model) {
 			streamProgress: config.streamProgress === true,
 			apiKeysText: "",
 			clearApiKeys: false,
-			removedKeyIndexes: [],
+			removedKeyHashes: [],
 		};
 	}
 
@@ -333,7 +333,6 @@ export function createUi(React, model) {
 					h("details", { className: "dsh-openai-details" },
 						h("summary", null, "接入示例"),
 						ready && h("div", null,
-							h("pre", { className: "dsh-openai-code" }, model.curlExample(load.baseUrl ?? "", load.authRequired === true)),
 							h("dl", { className: "dsh-openai-endpoints" },
 								h(Row, { term: "Chat Completions" }, `POST ${load.baseUrl}/chat/completions`),
 								h(Row, { term: "Responses" }, `POST ${load.baseUrl}/responses`),
@@ -409,12 +408,12 @@ export function createUi(React, model) {
 			}, 0);
 		};
 
-		/** Stage a position for removal, or take the mark back. */
-		const toggleRemove = (index) => {
-			const removed = form.removedKeyIndexes ?? [];
+		/** Stage a key hash for removal, or take the mark back. */
+		const toggleRemove = (hash) => {
+			const removed = form.removedKeyHashes ?? [];
 			setForm({
 				...form,
-				removedKeyIndexes: removed.includes(index) ? removed.filter((value) => value !== index) : [...removed, index],
+				removedKeyHashes: removed.includes(hash) ? removed.filter((value) => value !== hash) : [...removed, hash],
 			});
 		};
 
@@ -543,10 +542,10 @@ export function createUi(React, model) {
 			h(SettingRow, { label: "API Key" },
 				config.apiKeyEntries.length > 0 && h("ul", { className: "dsh-openai-keylist" },
 					config.apiKeyEntries.map((entry) => {
-						const removed = (form.removedKeyIndexes ?? []).includes(entry.index);
-						return h("li", { key: entry.index, className: removed ? "dsh-openai-keyitem is-removed" : "dsh-openai-keyitem" },
+						const removed = (form.removedKeyHashes ?? []).includes(entry.hash);
+						return h("li", { key: entry.hash, className: removed ? "dsh-openai-keyitem is-removed" : "dsh-openai-keyitem" },
 							h("span", { className: "dsh-openai-keyhint" }, entry.hint),
-							h("button", { type: "button", className: "dsh-openai-linkbutton", onClick: () => toggleRemove(entry.index) }, removed ? "撤销" : "删除"),
+							h("button", { type: "button", className: "dsh-openai-linkbutton", onClick: () => toggleRemove(entry.hash) }, removed ? "撤销" : "删除"),
 						);
 					}),
 				),
@@ -567,7 +566,7 @@ export function createUi(React, model) {
 				),
 				form.clearApiKeys ? h("p", { className: "dsh-openai-hint" }, "保存后所有 Key 被移除（改为不鉴权）") : null,
 				h("div", { className: "dsh-openai-keyactions" },
-					h("button", { type: "button", className: "dsh-openai-linkbutton", onClick: () => setForm({ ...form, apiKeysText: "", clearApiKeys: true, removedKeyIndexes: [] }) }, "清空所有 Key"),
+					h("button", { type: "button", className: "dsh-openai-linkbutton", onClick: () => setForm({ ...form, apiKeysText: "", clearApiKeys: true, removedKeyHashes: [] }) }, "清空所有 Key"),
 					form.clearApiKeys ? h("button", { type: "button", className: "dsh-openai-linkbutton", onClick: () => setForm({ ...form, clearApiKeys: false }) }, "取消清空") : null,
 				),
 			),

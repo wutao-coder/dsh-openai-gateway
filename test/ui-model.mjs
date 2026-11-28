@@ -139,12 +139,6 @@ test("probeResult separates a healthy key-protected surface from a broken one", 
 	assert.equal(model.probeResult(null), "unexpected");
 });
 
-test("curlExample quotes the address and only shows a key when one is required", () => {
-	assert.equal(model.curlExample("http://127.0.0.1:57781/v1", false), "curl 'http://127.0.0.1:57781/v1/models'");
-	assert.match(model.curlExample("http://127.0.0.1:57781/v1", true), /Authorization: Bearer YOUR_API_KEY/);
-	assert.match(model.curlExample("http://x/it's", false), /'\\''/);
-});
-
 const configView = (overrides = {}) => ({
 	schemaVersion: 1,
 	pathPrefix: "/v1",
@@ -161,7 +155,7 @@ const configView = (overrides = {}) => ({
 	maxBodyBytes: 32 * 1024 * 1024,
 	allowedOrigins: [],
 	apiKeyCount: 1,
-	apiKeyEntries: [{ index: 0, hint: "…0230" }],
+	apiKeyEntries: [{ hash: "hash-0230", hint: "…0230" }],
 	canSave: true,
 	...overrides,
 });
@@ -182,7 +176,7 @@ test("parseConfig turns the host view into the editable draft", () => {
 		maxBodyMB: "32",
 		allowedOrigins: [],
 		apiKeyCount: 1,
-		apiKeyEntries: [{ index: 0, hint: "…0230" }],
+		apiKeyEntries: [{ hash: "hash-0230", hint: "…0230" }],
 		canSave: true,
 	});
 	assert.deepEqual(model.parseConfig(configView({ models: [{ id: " a ", name: "A", provider: "p" }, { id: "" }, {}] })).models, [{ id: " a ", name: "A", provider: "p" }]);
@@ -192,7 +186,7 @@ test("parseConfig turns the host view into the editable draft", () => {
 	assert.deepEqual(model.parseConfig(configView({ modelByPreset: { bad: "", x: 5, ok: "model" } })).modelByPreset, [{ preset: "ok", model: "model" }]);
 	assert.equal(model.parseConfig(configView({ maxBodyBytes: 1024 })).maxBodyMB, "0.01");
 	assert.equal(model.parseConfig(configView({ maxBodyBytes: 2 * 1024 * 1024, allowedOrigins: ["https://a.test"] })).allowedOrigins.length, 1);
-	assert.equal(model.parseConfig(configView({ apiKeyEntries: [{ index: -1, hint: "x" }, { index: 2, hint: "…abcd" }, {}] })).apiKeyEntries.length, 1);
+	assert.equal(model.parseConfig(configView({ apiKeyEntries: [{ hash: "", hint: "x" }, { hash: "ok", hint: 5 }, {}] })).apiKeyEntries.length, 0);
 	assert.deepEqual(model.parseConfig(configView({ presets: [{ id: " a ", name: "A" }, { name: "no id" }] })).presets, [{ id: " a ", name: "A" }]);
 	assert.throws(() => model.parseConfig(null), /invalid_config/);
 	assert.throws(() => model.parseConfig({ schemaVersion: 2 }), /invalid_config/);
@@ -212,7 +206,7 @@ test("configPatch adds and removes keys instead of replacing the array", () => {
 		allowedOriginsText: "",
 		apiKeysText: "",
 		clearApiKeys: false,
-		removedKeyIndexes: [],
+		removedKeyHashes: [],
 	};
 	assert.deepEqual(model.configPatch(base), {
 		pathPrefix: "/v1",
@@ -233,10 +227,10 @@ test("configPatch adds and removes keys instead of replacing the array", () => {
 		apiKeysAdd: ["one", "two"],
 		allowedOrigins: ["https://a.test", "https://b.test"],
 	});
-	assert.deepEqual(model.configPatch({ ...base, removedKeyIndexes: [0, 3] }).apiKeysRemove, [0, 3]);
-	assert.equal(Object.hasOwn(model.configPatch({ ...base, removedKeyIndexes: [0] }), "apiKeys"), false);
+	assert.deepEqual(model.configPatch({ ...base, removedKeyHashes: ["h1", "h2"] }).apiKeysRemove, ["h1", "h2"]);
+	assert.equal(Object.hasOwn(model.configPatch({ ...base, removedKeyHashes: ["h1"] }), "apiKeys"), false);
 	assert.equal(model.configPatch({ ...base, clearApiKeys: true }).clearApiKeys, true);
-	assert.equal(Object.hasOwn(model.configPatch({ ...base, clearApiKeys: true, removedKeyIndexes: [0] }), "apiKeysRemove"), false, "a clear subsumes removals");
+	assert.equal(Object.hasOwn(model.configPatch({ ...base, clearApiKeys: true, removedKeyHashes: ["h1"] }), "apiKeysRemove"), false, "a clear subsumes removals");
 	assert.equal(model.configPatch({ ...base, maxBodyMB: "1.5" }).maxBodyBytes, 1572864);
 });
 

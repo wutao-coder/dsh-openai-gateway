@@ -126,13 +126,6 @@ export function probeResult(result) {
 	return "unexpected";
 }
 
-/** The exact copy line shown in the example block. */
-export function curlExample(baseUrl, authRequired) {
-	const quote = (value) => `'${value.split("'").join(`'\\''`)}'`;
-	const head = `curl ${quote(`${baseUrl}/models`)}`;
-	return authRequired ? `${head} \\\n  -H 'Authorization: Bearer YOUR_API_KEY'` : head;
-}
-
 const MEBIBYTE = 1024 * 1024;
 
 /** Accept exactly the editable view this panel writes back. */
@@ -144,8 +137,8 @@ export function parseConfig(value) {
 	const bytes = Number.isSafeInteger(value.maxBodyBytes) && value.maxBodyBytes >= 1024 ? value.maxBodyBytes : null;
 	const entries = Array.isArray(value.apiKeyEntries)
 		? value.apiKeyEntries
-			.filter((entry) => entry !== null && typeof entry === "object" && Number.isSafeInteger(entry.index) && entry.index >= 0 && typeof entry.hint === "string")
-			.map((entry) => ({ index: entry.index, hint: entry.hint }))
+			.filter((entry) => entry !== null && typeof entry === "object" && typeof entry.hash === "string" && entry.hash !== "" && typeof entry.hint === "string")
+			.map((entry) => ({ hash: entry.hash, hint: entry.hint }))
 		: [];
 	const presets = Array.isArray(value.presets)
 		? value.presets
@@ -222,7 +215,7 @@ export function configPatch(form) {
 	if (form.clearApiKeys === true) {
 		patch.clearApiKeys = true;
 	} else {
-		const removed = (form.removedKeyIndexes ?? []).filter((index) => Number.isSafeInteger(index) && index >= 0);
+		const removed = (form.removedKeyHashes ?? []).filter((hash) => typeof hash === "string" && hash !== "");
 		if (removed.length > 0) patch.apiKeysRemove = removed;
 	}
 	const text = form.apiKeysText.trim();

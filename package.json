@@ -1,7 +1,7 @@
-{
+﻿{
   "name": "dsh-openai-gateway",
   "description": "OpenAI-compatible agent gateway for DeepSeek Harness: chat/completions and responses endpoints backed by real DSH agent sessions, with per-agent model routing, persistent role sessions (SQLite), auto-managed workspaces and streamed execution progress. Rewritten from the community dsh-openai-api plugin",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "main": "lib/index.js",
   "exports": {

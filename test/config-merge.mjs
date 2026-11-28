@@ -3,6 +3,7 @@
  * then validate it exactly as `apply` will.
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import { configView, mergeOpenAiApiConfig, resolveConfig } from "../lib/index.js";
 
@@ -43,13 +44,26 @@ test("per-preset models are normalized, cleared and validated", () => {
 	assert.throws(() => mergeOpenAiApiConfig(raw(), { modelByPreset: { code: 5 } }), /字符串/);
 });
 
-test("API keys are replaced wholesale or cleared, never merged blindly", () => {
-	assert.deepEqual(mergeOpenAiApiConfig(raw(), { apiKeys: [" a ", "", "b"] }).apiKeys, ["a", "b"]);
-	assert.equal(Object.hasOwn(mergeOpenAiApiConfig({ ...raw(), apiKeys: ["a"] }, { apiKeys: [] }), "apiKeys"), false);
-	assert.equal(Object.hasOwn(mergeOpenAiApiConfig({ ...raw(), apiKeys: ["a"] }, { clearApiKeys: true }), "apiKeys"), false);
+test("API keys are hashed into a map on arrival, replaced wholesale or cleared", () => {
+	// Plaintext additions are hashed immediately; storage is a hash->hint map.
+	const added = mergeOpenAiApiConfig(raw(), { apiKeysAdd: [" one ", "", "two"] });
+	assert.equal(Object.hasOwn(added, "apiKeys"), false);
+	assert.equal(Object.keys(added.apiKeyMap).length, 2);
+	assert.deepEqual(Object.values(added.apiKeyMap), ["…one", "…two"]);
+	assert.deepEqual(resolveConfig(added).apiKeyMap, added.apiKeyMap);
+	// Re-adding the same plaintext collapses into the existing hash.
+	const deduped = mergeOpenAiApiConfig(added, { apiKeysAdd: ["one"] });
+	assert.equal(Object.keys(deduped.apiKeyMap).length, 2);
+	// Whole-array replacement rebuilds the map; empty clears it.
+	const replaced = mergeOpenAiApiConfig(added, { apiKeys: [" b ", "c"] });
+	assert.deepEqual(Object.values(replaced.apiKeyMap), ["…b", "…c"]);
+	assert.equal(Object.keys(replaced.apiKeyMap).length, 2);
+	assert.equal(Object.hasOwn(mergeOpenAiApiConfig({ ...raw(), apiKeyMap: { a: "x" } }, { apiKeys: [] }), "apiKeyMap"), false);
+	assert.equal(Object.hasOwn(mergeOpenAiApiConfig({ ...raw(), apiKeyMap: { a: "x" } }, { clearApiKeys: true }), "apiKeyMap"), false);
 	// A key edit wins over the clear flag, so a draft cannot silently drop keys.
-	const both = mergeOpenAiApiConfig({ ...raw(), apiKeys: ["a"] }, { clearApiKeys: true, apiKeys: ["b"] });
-	assert.deepEqual(both.apiKeys, ["b"]);
+	const both = mergeOpenAiApiConfig({ ...raw(), apiKeyMap: { a: "…a" } }, { clearApiKeys: true, apiKeys: ["b"] });
+	assert.equal(Object.keys(both.apiKeyMap).length, 1);
+	assert.equal(JSON.stringify(Object.values(both.apiKeyMap)).includes("…b"), true);
 });
 
 test("size, origins and paths are normalized before validation", () => {
@@ -60,17 +74,30 @@ test("size, origins and paths are normalized before validation", () => {
 	assert.equal(Object.hasOwn(mergeOpenAiApiConfig(next, { maxBodyBytes: null }), "maxBodyBytes"), false);
 });
 
-test("the page appends and removes keys without ever replacing the array", () => {
-	const withKeys = { ...raw(), apiKeys: ["a", "b", "c"] };
-	assert.deepEqual(mergeOpenAiApiConfig(withKeys, { apiKeysAdd: ["d"] }).apiKeys, ["a", "b", "c", "d"]);
-	assert.deepEqual(mergeOpenAiApiConfig(withKeys, { apiKeysAdd: ["a"] }).apiKeys, ["a", "b", "c"], "re-adding a key collapses");
-	assert.deepEqual(mergeOpenAiApiConfig(withKeys, { apiKeysRemove: [1] }).apiKeys, ["a", "c"]);
-	assert.deepEqual(mergeOpenAiApiConfig(withKeys, { apiKeysRemove: [0, 2], apiKeysAdd: ["d"] }).apiKeys, ["b", "d"]);
-	assert.throws(() => mergeOpenAiApiConfig(withKeys, { apiKeysRemove: [3] }), /索引越界/);
-	assert.throws(() => mergeOpenAiApiConfig(withKeys, { apiKeysRemove: [-1] }), /非负整数/);
-	assert.throws(() => mergeOpenAiApiConfig(withKeys, { apiKeysAdd: [{}] }), /apiKeysAdd/);
-	assert.equal(Object.hasOwn(mergeOpenAiApiConfig(withKeys, { apiKeysRemove: [0, 1, 2] }), "apiKeys"), false, "removing every key disables auth");
-	assert.equal(mergeOpenAiApiConfig(withKeys, { clearApiKeys: true, apiKeysRemove: [9] }).apiKeys, undefined, "a clear subsumes stale removals");
+test("key removal is keyed by hash and plaintext never persists", () => {
+	const withKeys = resolveConfig({ apiKeys: ["a", "b", "c"] });
+	const hashes = Object.keys(withKeys.apiKeyMap);
+	const draft = { apiKeyMap: withKeys.apiKeyMap };
+	const removed = mergeOpenAiApiConfig(draft, { apiKeysRemove: [hashes[1]] });
+	assert.deepEqual(Object.keys(removed.apiKeyMap), [hashes[0], hashes[2]]);
+	const cleared = mergeOpenAiApiConfig(draft, { apiKeysRemove: hashes });
+	assert.equal(Object.hasOwn(cleared, "apiKeyMap"), false, "removing every key disables auth");
+	assert.throws(() => mergeOpenAiApiConfig(draft, { apiKeysRemove: ["zzz"] }), /SHA-256/);
+	assert.throws(() => mergeOpenAiApiConfig(draft, { apiKeysRemove: [42] }), /SHA-256/);
+	assert.equal(JSON.stringify(mergeOpenAiApiConfig(draft, { apiKeysAdd: ["sk-shhh-secret"] })).includes("sk-shhh-secret"), false, "plaintext never persists");
+});
+
+test("legacy key configs migrate into the map at load time", () => {
+	// Plaintext keys.
+	const fromPlaintext = resolveConfig({ apiKeys: [" sk-legacy ", "sk-two"] });
+	const plaintextHashes = Object.keys(fromPlaintext.apiKeyMap);
+	assert.equal(plaintextHashes.length, 2);
+	assert.deepEqual(Object.values(fromPlaintext.apiKeyMap), ["sk-l…gacy", "…-two"]);
+	assert.equal(Object.hasOwn(fromPlaintext, "apiKeys"), false);
+	// Old hash-array format (with and without hints).
+	const fromArrays = resolveConfig({ apiKeyHashes: ["b".repeat(64), "c".repeat(64)], apiKeyHints: ["hint-b"] });
+	assert.deepEqual(fromArrays.apiKeyMap, { ["b".repeat(64)]: "hint-b", ["c".repeat(64)]: "••••" });
+	assert.throws(() => resolveConfig({ apiKeyHashes: ["nope"] }), /SHA-256/, "invalid hash arrays are rejected");
 });
 
 test("invalid drafts fail with a message the panel can render", () => {
@@ -93,10 +120,16 @@ test("invalid drafts fail with a message the panel can render", () => {
 });
 
 test("the view exposes key hints and counts, never the keys", () => {
+	const sha = (text) => createHash("sha256").update(text).digest("hex");
 	const view = configView(resolveConfig({ ...raw(), apiKeys: ["sk-1234567890abcd", "sk-0987654321zyxw"] }), true);
 	assert.equal(view.apiKeyCount, 2);
-	assert.deepEqual(view.apiKeyEntries, [{ index: 0, hint: "…abcd" }, { index: 1, hint: "…zyxw" }]);
-	assert.equal(JSON.stringify(view).includes("sk-"), false);
+	assert.deepEqual(view.apiKeyEntries, [
+		{ hash: sha("sk-1234567890abcd"), hint: "sk-1…abcd" },
+		{ hash: sha("sk-0987654321zyxw"), hint: "sk-0…zyxw" },
+	]);
+	// Hints legitimately carry the first/last 4 chars; the FULL plaintext keys must not appear.
+	assert.equal(JSON.stringify(view).includes("sk-1234567890abcd"), false);
+	assert.equal(JSON.stringify(view).includes("sk-0987654321zyxw"), false);
 	assert.equal(view.canSave, true);
 	assert.equal(view.dataDir.endsWith("openai-gateway"), true);
 });

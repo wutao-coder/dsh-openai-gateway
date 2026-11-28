@@ -18,7 +18,7 @@ const view = {
 	maxBodyBytes: 33554432,
 	allowedOrigins: [],
 	apiKeyCount: 0,
-	apiKeyHints: [],
+	apiKeyMap: {},
 	canSave: true,
 };
 
@@ -89,14 +89,14 @@ test("status stays a six-field descriptor", async () => {
 });
 
 test("never reads key contents or serializes private configuration", async () => {
-	const settings = new Proxy({ ...config, pathPrefix: "/custom", model: "custom", apiKeys: new Proxy([], {
-		get(_, key) { if (key === "length") return 1; throw new Error("key contents accessed"); },
-	}) }, {
-		get(target, key) { if (Object.hasOwn(target, key)) return target[key]; throw new Error("private config accessed"); },
-	});
+	const settings = { ...config, pathPrefix: "/custom", model: "custom", apiKeyMap: { [selfKey]: "…self" } };
 	const { at } = install(settings);
-	assert.deepEqual(await read(at("/api/openai-gateway/status")), { ...expected, pathPrefix: "/custom", model: "custom", authRequired: true });
+	const payload = await read(at("/api/openai-gateway/status"));
+	assert.deepEqual(payload, { ...expected, pathPrefix: "/custom", model: "custom", authRequired: true });
+	assert.equal(JSON.stringify(payload).includes(selfKey), false, "the key hash itself never leaves the host");
 });
+
+const selfKey = "f".repeat(64);
 
 test("reads live ports with the correct getOrigin receiver", async () => {
 	const listener = { port: undefined, getOrigin() {

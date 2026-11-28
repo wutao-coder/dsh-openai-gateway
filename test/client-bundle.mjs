@@ -29,7 +29,7 @@ const CONFIG = {
 	maxBodyBytes: 32 * 1024 * 1024,
 	allowedOrigins: [],
 	apiKeyCount: 1,
-	apiKeyEntries: [{ index: 0, hint: "…0230" }],
+	apiKeyEntries: [{ hash: "hash-0230", hint: "…0230" }],
 	presets: [{ id: "standard", name: "" }, { id: "code", name: "Code" }],
 	canSave: true,
 };
@@ -415,7 +415,7 @@ test("typing a new key stages an append, not a replacement", async () => {
 	assert.equal(Object.hasOwn(patch, "apiKeysRemove"), false);
 });
 
-test("deleting a configured key stages its position", async () => {
+test("deleting a configured key stages its hash", async () => {
 	const harness = createHarness();
 	const settled = await harness.settle();
 	findButton(settled, "删除").props.onClick();
@@ -426,7 +426,7 @@ test("deleting a configured key stages its position", async () => {
 	findButton(staged, "保存").props.onClick();
 	await new Promise((resolve) => setTimeout(resolve, 20));
 	const patch = JSON.parse(harness.calls.find((call) => call.method === "POST").body);
-	assert.deepEqual(patch.apiKeysRemove, [0]);
+	assert.deepEqual(patch.apiKeysRemove, ["hash-0230"], "removal is keyed by hash, not list position");
 	assert.equal(Object.hasOwn(patch, "apiKeys"), false);
 });
 
