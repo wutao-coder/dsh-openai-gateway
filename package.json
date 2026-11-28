@@ -54,10 +54,6 @@
     "responses-api",
     "cordis"
   ],
-  "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/wutao-coder/dsh-openai-gateway.git"
-  }
+  "license": "MIT"
 }
 
