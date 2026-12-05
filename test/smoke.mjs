@@ -67,6 +67,7 @@ function makeCtx(config) {
 							await env.agentGate;
 							if (agent.disposed) break;
 							const script = item.script;
+							emit("session/event", agent.session, { type: "turn/start", data: { turn: item.turn } });
 							emit("agent/inbox/claimed", { agent, message: item.message, turn: item.turn });
 							emit("session/event", agent.session, { type: "assistant/message", data: { turn: item.turn, step: 0, message: { content: [{ type: "text", text: script.text }] }, usage: script.usage } });
 							emit("session/event", agent.session, { type: "turn/end", data: { turn: item.turn, reason: script.reason } });
@@ -589,6 +590,24 @@ async function main() {
 			assert.equal(env.createLog.length, 1);
 		});
 		console.log("shared initialization gate OK");
+		//#endregion
+
+		//#region turn/start adoption settles the prompt even without inbox/claimed
+		await withPlugin({}, async (env, url) => {
+			await request(url, "/v1/chat/completions", { method: "POST", body: { messages: [{ role: "user", content: "seed" }] } });
+			const agent = env.lastAgent();
+			agent.followup = (message) => queueMicrotask(() => {
+				// A host variant that never emits agent/inbox/claimed: the
+				// turn/start fallback must still attribute and settle the request.
+				env.emit("session/event", agent.session, { type: "turn/start", data: { turn: 5 } });
+				env.emit("session/event", agent.session, { type: "assistant/message", data: { turn: 5, message: { content: [{ type: "text", text: "adopted" }] }, usage: { inputTokens: 1, outputTokens: 1 } } });
+				env.emit("session/event", agent.session, { type: "turn/end", data: { turn: 5, reason: { kind: "stop" } } });
+			});
+			const res = await request(url, "/v1/chat/completions", { method: "POST", body: { messages: [{ role: "user", content: "go" }] } });
+			assert.equal(res.status, 200);
+			assert.equal(JSON.parse(res.text).choices[0].message.content, "adopted");
+		});
+		console.log("turn/start adoption without inbox/claimed OK");
 		//#endregion
 
 		//#region native queueing: a concurrent prompt queues instead of 409
