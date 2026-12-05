@@ -28,7 +28,7 @@
     "docs/preview.zh.svg",
     "icon.svg",
     "README.md",
-    "README.zh.md"
+    "README.en.md"
   ],
   "scripts": {
     "build:client": "node client/build.mjs",
