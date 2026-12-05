@@ -25,6 +25,7 @@ A sidebar **API** row shows the base URL, auth status, a copy-ready example and 
 - **`model` = agent preset id**. Whatever `model` the client requests, the same-named agent preset serves it; the preset list is exactly what `/v1/models` returns.
 - Session identity is the `(API key tenant, preset, X-Session-Id)` triple: keys isolate tenants; the optional `X-Agent-Preset` header selects the preset; `X-Session-Id` (e.g. a role name) splits roles, and each role resumes its last session across restarts (archived sessions are recreated automatically).
 - The first request **seeds** a new session with the client's full message array; subsequent requests send only the latest turn.
+- **Native queueing concurrency**: concurrent prompts for one session are no longer rejected — while the agent is busy, new prompts enter the DSH agent's native inbox and run as turns after the current one completes (typical case: a client timeout retry no longer fails; it queues and runs). Each request has its own response stream, and events are routed per turn. Up to 8 in-flight prompts per session; beyond that the endpoint answers 429.
 - Client `tools` / `function_call` are rejected — the agent decides which tools to use, not the client.
 
 ## Model routing

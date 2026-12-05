@@ -45,13 +45,35 @@ function makeCtx(config) {
 				disposed: false,
 				followup(message) {
 					agent.lastMessage = message;
-					// Real followup only queues; the agent loops asynchronously, so
-					// its session/event fire on a later tick — after the handler has
-					// assigned inflight.emit. Mirror that by deferring the turn.
-					const script = env.turnScript;
-					queueMicrotask(() => emit("agent/inbox/claimed", { agent, message, turn: script.turn }));
-					queueMicrotask(() => emit("session/event", agent.session, { type: "assistant/message", data: { turn: script.turn, step: 0, message: { content: [{ type: "text", text: script.text }] }, usage: script.usage } }));
-					queueMicrotask(() => emit("session/event", agent.session, { type: "turn/end", data: { turn: script.turn, reason: script.reason } }));
+					// Real followup only queues; the agent loops asynchronously and
+					// processes queued prompts one turn at a time. Mirror that: a pump
+					// runs the pending queue sequentially, gated by env.agentGate so a
+					// test can hold the agent busy across admissions.
+					const turn = ++agent.turnCounter;
+					// Snapshot the scripted reply per message: like a real agent, the
+					// content belongs to the prompt, not to whenever the queue drains.
+					agent.pending.push({ message, turn, script: { ...env.turnScript } });
+					queueMicrotask(() => void agent.pump());
+				},
+				pending: [],
+				turnCounter: 0,
+				pumping: false,
+				async pump() {
+					if (agent.pumping) return;
+					agent.pumping = true;
+					try {
+						while (agent.pending.length > 0 && !agent.disposed) {
+							const item = agent.pending.shift();
+							await env.agentGate;
+							if (agent.disposed) break;
+							const script = item.script;
+							emit("agent/inbox/claimed", { agent, message: item.message, turn: item.turn });
+							emit("session/event", agent.session, { type: "assistant/message", data: { turn: item.turn, step: 0, message: { content: [{ type: "text", text: script.text }] }, usage: script.usage } });
+							emit("session/event", agent.session, { type: "turn/end", data: { turn: item.turn, reason: script.reason } });
+						}
+					} finally {
+						agent.pumping = false;
+					}
 				},
 				async whenIdle() {},
 				cancel() {},
@@ -77,6 +99,18 @@ function makeCtx(config) {
 		emit,
 		teardownEffects: [],
 		sessionMapPath: join(directory, "session-map.json"),
+		agentGate: undefined,
+		// Hold the fake agent busy across admissions (simulate a long task);
+		// the returned function releases it and lets the pump drain the queue.
+		holdAgent() {
+			let release;
+			const gate = new Promise((resolve) => { release = resolve; });
+			env.agentGate = gate;
+			return () => {
+				env.agentGate = undefined;
+				release();
+			};
+		},
 		async dispose() {
 			await Promise.allSettled(env.teardownEffects.splice(0).map((dispose) => dispose()));
 			// Only remove the exact temporary directory this fixture created.
@@ -555,6 +589,32 @@ async function main() {
 			assert.equal(env.createLog.length, 1);
 		});
 		console.log("shared initialization gate OK");
+		//#endregion
+
+		//#region native queueing: a concurrent prompt queues instead of 409
+		await withPlugin({}, async (env, url) => {
+			const release = env.holdAgent();
+			env.setTurn({ text: "queued reply", usage: { inputTokens: 4, outputTokens: 2 }, reason: { kind: "stop" } });
+			// Request one starts a (held) turn; the agent is busy afterwards.
+			const first = request(url, "/v1/chat/completions", { method: "POST", body: { messages: [{ role: "user", content: "long task" }] } });
+			await new Promise((resolve) => setTimeout(resolve, 30));
+			assert.equal(env.lastAgent().pending.length, 0, "first prompt left the queue and owns the busy agent");
+			// Request two arrives while the agent is busy: it must queue, not 409.
+			env.setTurn({ text: "second reply", usage: { inputTokens: 2, outputTokens: 1 }, reason: { kind: "stop" } });
+			const second = request(url, "/v1/chat/completions", { method: "POST", body: { messages: [{ role: "user", content: "client retry" }] } });
+			await new Promise((resolve) => setTimeout(resolve, 30));
+			assert.equal(env.lastAgent().pending.length, 1, "the concurrent prompt sits in the native inbox");
+			release();
+			const firstRes = await first;
+			const secondRes = await second;
+			assert.equal(firstRes.status, 200);
+			assert.equal(secondRes.status, 200, "a concurrent prompt must not be rejected");
+			assert.equal(JSON.parse(firstRes.text).choices[0].message.content, "queued reply");
+			assert.equal(JSON.parse(secondRes.text).choices[0].message.content, "second reply", "the queued prompt is answered after its own native turn");
+			assert.equal(env.lastAgent().turnCounter, 2, "the retry ran as a second native turn");
+			assert.equal(env.createLog.length, 1, "queueing reuses the same dsh session");
+			console.log("native queueing concurrency OK");
+		});
 		//#endregion
 
 		//#region creation failures always release the shared admission gate
