@@ -30,6 +30,7 @@ A sidebar **API** row shows the base URL, auth status, a copy-ready example and 
 - **Stateless by default (one-shot sessions)**: when the client sends neither `X-Session-Id` nor a top-level `user` field, every request is its own independent one-shot session that does not leak into another. This keeps tools like code-review from stacking many unrelated tasks into one shared conversation. Each one-shot request is used once, never persisted, and its session is released as soon as the response finishes.
 - **Native queueing concurrency**: concurrent prompts for one session are no longer rejected — while the agent is busy, new prompts enter the DSH agent's native inbox and run as turns after the current one completes (typical case: a client timeout retry no longer fails; it queues and runs). Each request has its own response stream, and events are routed per turn. Up to 8 in-flight prompts per session; beyond that the endpoint answers 429.
 - Client `tools` / `function_call` are rejected — the agent decides which tools to use, not the client.
+- **`response_format` / `text.format` (structured output)**: `json_object` and `json_schema` are honored. Because this gateway cannot force a single-sampling JSON output like a plain LLM endpoint, the structured constraint is folded into the instruction sent to the agent (its final answer must be valid JSON / conform to the given schema). `text` (or an absent block) injects nothing; an unsupported `type` returns 400, and a `json_schema` without a schema or too large also returns 400.
 
 ## Model routing
 
