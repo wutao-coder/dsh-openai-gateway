@@ -366,13 +366,13 @@ async function main() {
 		}
 		//#endregion
 
-		//#region preset header resolves and joins
+		//#region the model field selects and joins the preset
 		await withPlugin({}, async (env, url) => {
 			env.setTurn({ text: "hi", usage: { inputTokens: 1, outputTokens: 1 }, reason: { kind: "stop" }, turn: 1 });
-			const res = await request(url, "/v1/chat/completions", { method: "POST", body: { messages: [{ role: "user", content: "hi" }] }, headers: { "x-agent-preset": "code" } });
+			const res = await request(url, "/v1/chat/completions", { method: "POST", body: { model: "code", messages: [{ role: "user", content: "hi" }] } });
 			assert.strictEqual(res.status, 200);
 			assert.strictEqual(env.createLog[0].meta.agentPreset, "code");
-			console.log("preset header join OK");
+			console.log("preset via model field OK");
 		});
 		//#endregion
 
@@ -464,7 +464,7 @@ async function main() {
 				if (id !== undefined && id !== "standard" && id !== "code") throw new Error("unknown preset");
 				return { id: id ?? "standard" };
 			};
-			const res = await request(url, "/v1/chat/completions", { method: "POST", body: { messages: [{ role: "user", content: "hi" }] }, headers: { "x-agent-preset": "nope" } });
+			const res = await request(url, "/v1/chat/completions", { method: "POST", body: { model: "nope", messages: [{ role: "user", content: "hi" }] } });
 			assert.strictEqual(res.status, 400);
 			assert.match(JSON.parse(res.text).error.message, /available presets/);
 			console.log("unknown preset 400 OK");
