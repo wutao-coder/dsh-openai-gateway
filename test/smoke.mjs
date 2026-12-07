@@ -266,10 +266,38 @@ async function main() {
 		}
 		//#endregion
 
-		//#region chat second request admits only latest user turn
-		{
+		//#region without X-Session-Id every request is an independent one-shot session
+		await withPlugin({}, async (env, url) => {
+			// Two unrelated prompts with no X-Session-Id must never share a dsh
+			// session, otherwise independent tasks (e.g. separate code-review
+			// submissions) would pile up in one conversation — the bug fix.
+			env.setTurn({ text: "Answer A", usage: { inputTokens: 2, outputTokens: 1 }, reason: { kind: "stop" }, turn: 1 });
+			const first = await request(url, "/v1/chat/completions", { method: "POST", body: { messages: [{ role: "user", content: "task one" }] } });
+			assert.strictEqual(first.status, 200);
+			env.setTurn({ text: "Answer B", usage: { inputTokens: 2, outputTokens: 1 }, reason: { kind: "stop" }, turn: 1 });
+			const second = await request(url, "/v1/chat/completions", { method: "POST", body: { messages: [{ role: "user", content: "task two" }] } });
+			assert.strictEqual(second.status, 200);
+			// Two one-shot requests => two separate dsh sessions, each freshly
+			// seeded with its own history instead of reusing the other's.
+			assert.strictEqual(env.createLog.length, 2);
+			assert.match(env.lastAgent().lastMessage.content[0].text, /\[user\] task two/, "each stateless request opens a brand-new conversation");
+			// The ephemeral session is released as soon as its request returns.
+			assert.strictEqual(env.lastAgent().disposed, true, "a one-shot session is disposed after its request completes");
+			console.log("stateless requests get independent one-shot sessions OK");
+		});
+		//#endregion
+
+		//#region chat continues the SAME conversation when X-Session-Id is given
+		await withPlugin({}, async (env, url) => {
+			// Seed a persistent, named session.
+			env.setTurn({ text: "Seeded.", usage: { inputTokens: 4, outputTokens: 1 }, reason: { kind: "stop" }, turn: 1 });
+			const seed = await request(url, "/v1/chat/completions", { method: "POST", headers: { "x-session-id": "conv-1" }, body: { messages: [{ role: "user", content: "seed this conversation" }] } });
+			assert.strictEqual(seed.status, 200);
+			// A later request with the same X-Session-Id continues that session:
+			// it admits only the latest user turn (history is already held), and
+			// no new dsh session is created.
 			env.setTurn({ text: "OK", usage: { inputTokens: 3, outputTokens: 1 }, reason: { kind: "stop" }, turn: 1 });
-			const res = await request(url, "/v1/chat/completions", { method: "POST", body: {
+			const res = await request(url, "/v1/chat/completions", { method: "POST", headers: { "x-session-id": "conv-1" }, body: {
 				messages: [
 					{ role: "user", content: "first turn in replayed history" },
 					{ role: "assistant", content: "ack" },
@@ -278,13 +306,40 @@ async function main() {
 			} });
 			assert.strictEqual(res.status, 200);
 			const body = JSON.parse(res.text);
-			// The admitted prompt is the latest user turn, NOT the transcript.
-			assert.strictEqual(env.lastAgent().lastMessage.content[0].text, "latest turn");
 			assert.strictEqual(body.choices[0].message.content, "OK");
-			// No new session was created.
-			assert.strictEqual(env.createLog.length, 1);
-			console.log("chat second-request latest-turn admission OK");
-		}
+			assert.strictEqual(env.lastAgent().lastMessage.content[0].text, "latest turn");
+			assert.strictEqual(env.createLog.length, 1, "the named session is reused, not recreated");
+			console.log("chat X-Session-Id continues the same conversation OK");
+		});
+		//#endregion
+
+		//#region top-level user field acts as the session key when X-Session-Id is absent
+		await withPlugin({}, async (env, url) => {
+			// Same `user` => same conversation (continuity, like X-Session-Id).
+			env.setTurn({ text: "Seeded.", usage: { inputTokens: 4, outputTokens: 1 }, reason: { kind: "stop" }, turn: 1 });
+			const seed = await request(url, "/v1/chat/completions", { method: "POST", body: { model: "standard", messages: [{ role: "user", content: "seed for user-a" }], user: "user-a" } });
+			assert.strictEqual(seed.status, 200);
+			env.setTurn({ text: "OK", usage: { inputTokens: 3, outputTokens: 1 }, reason: { kind: "stop" }, turn: 1 });
+			const cont = await request(url, "/v1/chat/completions", { method: "POST", body: {
+				model: "standard",
+				messages: [
+					{ role: "user", content: "first" },
+					{ role: "assistant", content: "ack" },
+					{ role: "user", content: "latest" },
+				],
+				user: "user-a",
+			} });
+			assert.strictEqual(cont.status, 200);
+			assert.strictEqual(JSON.parse(cont.text).choices[0].message.content, "OK");
+			assert.strictEqual(env.lastAgent().lastMessage.content[0].text, "latest", "a user-keyed session admits only the latest turn");
+			assert.strictEqual(env.createLog.length, 1, "the same user reuses the session, never recreated");
+			// A different `user` opens a fresh conversation.
+			env.setTurn({ text: "Elsewhere", usage: { inputTokens: 2, outputTokens: 1 }, reason: { kind: "stop" }, turn: 1 });
+			const other = await request(url, "/v1/chat/completions", { method: "POST", body: { model: "standard", messages: [{ role: "user", content: "for user-b" }], user: "user-b" } });
+			assert.strictEqual(other.status, 200);
+			assert.strictEqual(env.createLog.length, 2, "a different user is isolated from the previous conversation");
+			console.log("top-level user field scopes the conversation OK");
+		});
 		//#endregion
 
 		//#region chat streaming: one content delta per committed message, then [DONE]
@@ -311,13 +366,13 @@ async function main() {
 		}
 		//#endregion
 
-		//#region preset header resolves and joins
+		//#region the model field selects and joins the preset
 		await withPlugin({}, async (env, url) => {
 			env.setTurn({ text: "hi", usage: { inputTokens: 1, outputTokens: 1 }, reason: { kind: "stop" }, turn: 1 });
-			const res = await request(url, "/v1/chat/completions", { method: "POST", body: { messages: [{ role: "user", content: "hi" }] }, headers: { "x-agent-preset": "code" } });
+			const res = await request(url, "/v1/chat/completions", { method: "POST", body: { model: "code", messages: [{ role: "user", content: "hi" }] } });
 			assert.strictEqual(res.status, 200);
 			assert.strictEqual(env.createLog[0].meta.agentPreset, "code");
-			console.log("preset header join OK");
+			console.log("preset via model field OK");
 		});
 		//#endregion
 
@@ -409,7 +464,7 @@ async function main() {
 				if (id !== undefined && id !== "standard" && id !== "code") throw new Error("unknown preset");
 				return { id: id ?? "standard" };
 			};
-			const res = await request(url, "/v1/chat/completions", { method: "POST", body: { messages: [{ role: "user", content: "hi" }] }, headers: { "x-agent-preset": "nope" } });
+			const res = await request(url, "/v1/chat/completions", { method: "POST", body: { model: "nope", messages: [{ role: "user", content: "hi" }] } });
 			assert.strictEqual(res.status, 400);
 			assert.match(JSON.parse(res.text).error.message, /available presets/);
 			console.log("unknown preset 400 OK");
@@ -554,7 +609,7 @@ async function main() {
 
 		//#region events stay bound to their exact turn and ordered output
 		await withPlugin({}, async (env, url) => {
-			await request(url, "/v1/chat/completions", { method: "POST", body: { messages: [{ role: "user", content: "seed" }] } });
+			await request(url, "/v1/chat/completions", { method: "POST", headers: { "x-session-id": "bound" }, body: { messages: [{ role: "user", content: "seed" }] } });
 			const agent = env.lastAgent();
 			agent.followup = (message) => queueMicrotask(() => {
 				env.emit("agent/inbox/claimed", { agent, message, turn: 7 });
@@ -564,7 +619,7 @@ async function main() {
 				}
 				env.emit("session/event", agent.session, { type: "turn/end", data: { turn: 7, reason: { kind: "stop" } } });
 			});
-			const result = await request(url, "/v1/chat/completions", { method: "POST", body: { messages: [{ role: "user", content: "go" }] } });
+			const result = await request(url, "/v1/chat/completions", { method: "POST", headers: { "x-session-id": "bound" }, body: { messages: [{ role: "user", content: "go" }] } });
 			assert.equal(result.status, 200);
 			const body = JSON.parse(result.text);
 			assert.equal(body.choices[0].message.content, "first\n\nsecond");
@@ -580,11 +635,14 @@ async function main() {
 			const blocked = new Promise((resolve) => { release = resolve; });
 			const resolvePreset = env.ctx.agentPresets.resolve;
 			env.ctx.agentPresets.resolve = async (id) => { announce(); await blocked; return resolvePreset(id); };
+			// Both requests name the same explicit session so they contend on the
+			// same initialization gate.
 			const body = { messages: [{ role: "user", content: "hi" }] };
-			const first = request(url, "/v1/chat/completions", { method: "POST", body });
+			const headers = { "x-session-id": "gate" };
+			const first = request(url, "/v1/chat/completions", { method: "POST", headers, body });
 			await entered;
 			try {
-				assert.equal((await request(url, "/v1/responses", { method: "POST", body: { input: "hi" } })).status, 409);
+				assert.equal((await request(url, "/v1/responses", { method: "POST", headers, body: { input: "hi" } })).status, 409);
 			} finally { release(); }
 			assert.equal((await first).status, 200);
 			assert.equal(env.createLog.length, 1);
@@ -594,7 +652,7 @@ async function main() {
 
 		//#region turn/start adoption settles the prompt even without inbox/claimed
 		await withPlugin({}, async (env, url) => {
-			await request(url, "/v1/chat/completions", { method: "POST", body: { messages: [{ role: "user", content: "seed" }] } });
+			await request(url, "/v1/chat/completions", { method: "POST", headers: { "x-session-id": "adopt" }, body: { messages: [{ role: "user", content: "seed" }] } });
 			const agent = env.lastAgent();
 			agent.followup = (message) => queueMicrotask(() => {
 				// A host variant that never emits agent/inbox/claimed: the
@@ -603,7 +661,7 @@ async function main() {
 				env.emit("session/event", agent.session, { type: "assistant/message", data: { turn: 5, message: { content: [{ type: "text", text: "adopted" }] }, usage: { inputTokens: 1, outputTokens: 1 } } });
 				env.emit("session/event", agent.session, { type: "turn/end", data: { turn: 5, reason: { kind: "stop" } } });
 			});
-			const res = await request(url, "/v1/chat/completions", { method: "POST", body: { messages: [{ role: "user", content: "go" }] } });
+			const res = await request(url, "/v1/chat/completions", { method: "POST", headers: { "x-session-id": "adopt" }, body: { messages: [{ role: "user", content: "go" }] } });
 			assert.equal(res.status, 200);
 			assert.equal(JSON.parse(res.text).choices[0].message.content, "adopted");
 		});
@@ -614,13 +672,16 @@ async function main() {
 		await withPlugin({}, async (env, url) => {
 			const release = env.holdAgent();
 			env.setTurn({ text: "queued reply", usage: { inputTokens: 4, outputTokens: 2 }, reason: { kind: "stop" } });
+			// Both prompts share one explicit session so the second queues in the
+			// native inbox instead of opening a separate conversation.
+			const headers = { "x-session-id": "queue" };
 			// Request one starts a (held) turn; the agent is busy afterwards.
-			const first = request(url, "/v1/chat/completions", { method: "POST", body: { messages: [{ role: "user", content: "long task" }] } });
+			const first = request(url, "/v1/chat/completions", { method: "POST", headers, body: { messages: [{ role: "user", content: "long task" }] } });
 			await new Promise((resolve) => setTimeout(resolve, 30));
 			assert.equal(env.lastAgent().pending.length, 0, "first prompt left the queue and owns the busy agent");
 			// Request two arrives while the agent is busy: it must queue, not 409.
 			env.setTurn({ text: "second reply", usage: { inputTokens: 2, outputTokens: 1 }, reason: { kind: "stop" } });
-			const second = request(url, "/v1/chat/completions", { method: "POST", body: { messages: [{ role: "user", content: "client retry" }] } });
+			const second = request(url, "/v1/chat/completions", { method: "POST", headers, body: { messages: [{ role: "user", content: "client retry" }] } });
 			await new Promise((resolve) => setTimeout(resolve, 30));
 			assert.equal(env.lastAgent().pending.length, 1, "the concurrent prompt sits in the native inbox");
 			release();
@@ -642,16 +703,20 @@ async function main() {
 			["/v1/responses", { input: "hello" }],
 		]) {
 			await withPlugin({}, async (env, url) => {
+				// All requests name one explicit session so an idle-failure on that
+				// session (and its recovery) is observable, not masked by stateless
+				// one-shot sessions.
+				const headers = { "x-session-id": "gate-fail" };
 				const selection = env.ctx.agentDefaultModel.currentSelection;
 				env.ctx.agentDefaultModel.currentSelection = () => { throw new Error("selection failed"); };
-				assert.equal((await request(url, path, { method: "POST", body })).status, 500);
+				assert.equal((await request(url, path, { method: "POST", headers, body })).status, 500);
 				env.ctx.agentDefaultModel.currentSelection = selection;
-				assert.equal((await request(url, path, { method: "POST", body })).status, 200);
+				assert.equal((await request(url, path, { method: "POST", headers, body })).status, 200);
 				const agent = env.lastAgent();
 				agent.whenIdle = async () => { throw new Error("idle failed"); };
-				assert.equal((await request(url, path, { method: "POST", body })).status, 500);
+				assert.equal((await request(url, path, { method: "POST", headers, body })).status, 500);
 				agent.whenIdle = async () => {};
-				assert.equal((await request(url, path, { method: "POST", body })).status, 200, "idle failure must not leave the session stuck at 409");
+				assert.equal((await request(url, path, { method: "POST", headers, body })).status, 200, "idle failure must not leave the session stuck at 409");
 			});
 		}
 		console.log("both endpoint gates recover after creation and idle failures OK");
@@ -673,7 +738,9 @@ async function main() {
 
 		//#region session map is private and stays in the fixture directory
 		await withPlugin({ apiKeys: ["test-secret"] }, async (env, url) => {
-			await request(url, "/v1/chat/completions", { method: "POST", headers: { authorization: "Bearer test-secret" }, body: { messages: [{ role: "user", content: "hi" }] } });
+			// A NAMED session is persisted (stateless requests without X-Session-Id
+			// are intentionally one-shot and never touch the map).
+			await request(url, "/v1/chat/completions", { method: "POST", headers: { authorization: "Bearer test-secret", "x-session-id": "persisted" }, body: { messages: [{ role: "user", content: "hi" }] } });
 			const { DatabaseSync } = await import("node:sqlite");
 			const db = new DatabaseSync(join(dirname(env.sessionMapPath), "openai-gateway", "session-map.db"));
 			try {

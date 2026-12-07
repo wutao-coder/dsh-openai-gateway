@@ -25,8 +25,9 @@
 ## 会话模型
 
 - **`model` = Agent 预设 id**。客户端请求哪个 `model`，就由同名 Agent 预设处理；预设列表即 `/v1/models` 返回的列表。
-- 会话身份为 `(API Key 租户, 预设, X-Session-Id)` 三元组：不同 Key 天然隔离；`X-Agent-Preset` 头可选指定预设；`X-Session-Id`（如角色名）按角色细分，同名角色跨重启自动恢复上次会话（已归档则自动重建）。
-- 首个请求会把客户端完整消息数组**播种**进新会话；后续请求只发最新一轮，历史由会话持有。
+- 会话身份为 `(API Key 租户, 预设, 会话键)`：不同 Key 天然隔离；预设由请求体 `model` 字段选择；会话语义来源优先级为 `X-Session-Id`（如角色名，本项目私有头）**> 顶层 `user`（OpenAI 标准字段）** > （两者都无 → 一次性会话）。
+- **多轮续接**：同一个会话语义键（`X-Session-Id` 或 `user`）跨请求续接同一会话，跨重启自动恢复；不同键互相隔离。续接会话的第一个请求会把客户端完整消息数组**播种**进会话；后续请求只发最新一轮，历史由会话持有。
+- **默认无状态（一次性会话）**：客户端既不带 `X-Session-Id`、也不带顶层 `user` 时，每次请求都是相互独立的一次性会话，互不干扰——code-review 这类工具的多次独立评审不会串进同一个会话。请求即用即弃，不落盘，响应后即释放。
 - **原生排队并发**：同一会话的并发请求不再被拒绝——忙碌时新请求进入 DSH agent 的原生 inbox，当前回合结束后依次处理（典型场景：客户端超时重试不会报错，重试请求自动排队执行）。每个请求有独立的响应流，事件按回合归属各自转发。同一会话最多 8 个在途请求，超过返回 429。
 - 客户端的 `tools` / `function_call` 会被拒绝——工具由 Agent 自主决定，不由客户端指定。
 
@@ -62,7 +63,11 @@ $DSH_HOME/openai-gateway/workspaces/<预设id>
 ## 安装
 
 ```sh
-# 本地目录安装（推荐，便于随源码迭代）
+# 远程安装最新版本（从 GitHub 默认分支拉取）
+dsh plugin --profile web add https://github.com/wutao-coder/dsh-openai-gateway.git
+
+# 本地目录安装（先 clone 源码，便于随源码迭代）
+git clone https://github.com/wutao-coder/dsh-openai-gateway.git
 dsh plugin --profile web add file:/absolute/path/to/dsh-openai-gateway
 ```
 
