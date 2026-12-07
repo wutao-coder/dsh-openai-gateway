@@ -501,6 +501,41 @@ async function main() {
 		}
 		//#endregion
 
+		//#region response_format / text.format fold a structured-output instruction into the prompt
+		await withPlugin({}, async (env, url) => {
+			// Chat + json_object: the agent prompt carries the JSON instruction.
+			env.setTurn({ text: '{"ok":true}', usage: { inputTokens: 2, outputTokens: 1 }, reason: { kind: "stop" }, turn: 1 });
+			const chat = await request(url, "/v1/chat/completions", { method: "POST", body: { messages: [{ role: "user", content: "hi" }], response_format: { type: "json_object" } } });
+			assert.strictEqual(chat.status, 200);
+			assert.match(env.lastAgent().lastMessage.content[0].text, /valid JSON object/, "json_object instructs JSON output");
+
+			// Chat + json_schema: the schema text is folded in.
+			env.setTurn({ text: '{"n":1}', usage: { inputTokens: 2, outputTokens: 1 }, reason: { kind: "stop" }, turn: 1 });
+			const chatS = await request(url, "/v1/chat/completions", { method: "POST", body: { messages: [{ role: "user", content: "hi" }], response_format: { type: "json_schema", json_schema: { name: "t", schema: { type: "object", properties: { n: { type: "integer" } } } } } } });
+			assert.strictEqual(chatS.status, 200);
+			assert.match(env.lastAgent().lastMessage.content[0].text, /"properties"/, "json_schema folds the schema into the prompt");
+
+			// Responses + text.format: same behavior.
+			env.setTurn({ text: '{"n":1}', usage: { inputTokens: 2, outputTokens: 1 }, reason: { kind: "stop" }, turn: 1 });
+			const resp = await request(url, "/v1/responses", { method: "POST", body: { input: "hi", text: { format: { type: "json_object" } } } });
+			assert.strictEqual(resp.status, 200);
+			assert.match(env.lastAgent().lastMessage.content[0].text, /valid JSON object/, "text.format json_object instructs JSON output");
+
+			// text format carries no instruction.
+			env.setTurn({ text: "plain", usage: { inputTokens: 2, outputTokens: 1 }, reason: { kind: "stop" }, turn: 1 });
+			const plain = await request(url, "/v1/chat/completions", { method: "POST", body: { messages: [{ role: "user", content: "hi" }], response_format: { type: "text" } } });
+			assert.strictEqual(plain.status, 200);
+			assert.ok(!env.lastAgent().lastMessage.content[0].text.includes("MUST be"), "text format does not inject an instruction");
+
+			// Unsupported type -> 400.
+			assert.strictEqual((await request(url, "/v1/chat/completions", { method: "POST", body: { messages: [{ role: "user", content: "hi" }], response_format: { type: "nope" } } })).status, 400);
+
+			// json_schema without a schema -> 400.
+			assert.strictEqual((await request(url, "/v1/chat/completions", { method: "POST", body: { messages: [{ role: "user", content: "hi" }], response_format: { type: "json_schema" } } })).status, 400);
+			console.log("response_format / text.format supported OK");
+		});
+		//#endregion
+
 		//#region failed Responses stream stays SSE and leaves the server usable
 		{
 			env.setTurn({ text: "", reason: { kind: "error", error: { message: "provider unavailable" } }, turn: 2 });
