@@ -313,6 +313,35 @@ async function main() {
 		});
 		//#endregion
 
+		//#region top-level user field acts as the session key when X-Session-Id is absent
+		await withPlugin({}, async (env, url) => {
+			// Same `user` => same conversation (continuity, like X-Session-Id).
+			env.setTurn({ text: "Seeded.", usage: { inputTokens: 4, outputTokens: 1 }, reason: { kind: "stop" }, turn: 1 });
+			const seed = await request(url, "/v1/chat/completions", { method: "POST", body: { model: "standard", messages: [{ role: "user", content: "seed for user-a" }], user: "user-a" } });
+			assert.strictEqual(seed.status, 200);
+			env.setTurn({ text: "OK", usage: { inputTokens: 3, outputTokens: 1 }, reason: { kind: "stop" }, turn: 1 });
+			const cont = await request(url, "/v1/chat/completions", { method: "POST", body: {
+				model: "standard",
+				messages: [
+					{ role: "user", content: "first" },
+					{ role: "assistant", content: "ack" },
+					{ role: "user", content: "latest" },
+				],
+				user: "user-a",
+			} });
+			assert.strictEqual(cont.status, 200);
+			assert.strictEqual(JSON.parse(cont.text).choices[0].message.content, "OK");
+			assert.strictEqual(env.lastAgent().lastMessage.content[0].text, "latest", "a user-keyed session admits only the latest turn");
+			assert.strictEqual(env.createLog.length, 1, "the same user reuses the session, never recreated");
+			// A different `user` opens a fresh conversation.
+			env.setTurn({ text: "Elsewhere", usage: { inputTokens: 2, outputTokens: 1 }, reason: { kind: "stop" }, turn: 1 });
+			const other = await request(url, "/v1/chat/completions", { method: "POST", body: { model: "standard", messages: [{ role: "user", content: "for user-b" }], user: "user-b" } });
+			assert.strictEqual(other.status, 200);
+			assert.strictEqual(env.createLog.length, 2, "a different user is isolated from the previous conversation");
+			console.log("top-level user field scopes the conversation OK");
+		});
+		//#endregion
+
 		//#region chat streaming: one content delta per committed message, then [DONE]
 		{
 			env.setTurn({ text: "streamed reply", usage: { inputTokens: 7, outputTokens: 3 }, reason: { kind: "stop" }, turn: 1 });
