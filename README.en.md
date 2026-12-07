@@ -63,6 +63,11 @@ Created on first use and registered in the web UI under the agent's name; sessio
 ## Install
 
 ```sh
+# Remote install of the latest version (pull from the GitHub default branch)
+dsh plugin --profile web add https://github.com/wutao-coder/dsh-openai-gateway.git
+
+# Local directory install (clone the source first, for iterating against it)
+git clone https://github.com/wutao-coder/dsh-openai-gateway.git
 dsh plugin --profile web add file:/absolute/path/to/dsh-openai-gateway
 ```
 

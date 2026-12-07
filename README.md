@@ -63,7 +63,11 @@ $DSH_HOME/openai-gateway/workspaces/<预设id>
 ## 安装
 
 ```sh
-# 本地目录安装（推荐，便于随源码迭代）
+# 远程安装最新版本（从 GitHub 默认分支拉取）
+dsh plugin --profile web add https://github.com/wutao-coder/dsh-openai-gateway.git
+
+# 本地目录安装（先 clone 源码，便于随源码迭代）
+git clone https://github.com/wutao-coder/dsh-openai-gateway.git
 dsh plugin --profile web add file:/absolute/path/to/dsh-openai-gateway
 ```
 
